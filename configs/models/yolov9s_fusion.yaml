@@ -1,0 +1,54 @@
+# YOLOv9s-Fusion (proposed model, paper Fig. 3 / Sec. III-D).
+#
+# = YOLOv9s-Arch backbone (extra RepNCSPELAN4 blocks, extra AConv / auxiliary P6 branch)
+# + TransformerFusion      : layer 11, Transformer-based auxiliary module on P5/32
+#                            (long-range context for thin cracks); exact identity at init
+# + MultiScaleContext      : Eq. (4) learnable lambda-weighted fusion of P3/P4/P5/P6 ->
+#                            one context map at P4 stride
+# + LevelRefine x3         : Eq. (5) adaptive-convolution refinement of every detection
+#                            level with the shared context map
+#
+# The detection neck keeps stock YOLOv9s shapes, so 100% of the pretrained neck transfers and
+# the A3 -> A4 delta measures the fusion modules alone.
+nc: 80
+
+backbone:
+  - [-1, 1, Conv, [32, 3, 2]] # 0  P1/2
+  - [-1, 1, Conv, [64, 3, 2]] # 1  P2/4
+  - [-1, 1, ELAN1, [64, 64, 32]] # 2
+  - [-1, 1, AConv, [128]] # 3  P3/8
+  - [-1, 1, RepNCSPELAN4, [128, 128, 64, 3]] # 4
+  - [-1, 1, AConv, [192]] # 5  P4/16
+  - [-1, 1, RepNCSPELAN4, [192, 192, 96, 3]] # 6
+  - [-1, 1, AConv, [256]] # 7  P5/32
+  - [-1, 1, RepNCSPELAN4, [256, 256, 128, 3]] # 8
+  - [-1, 1, SPPELAN, [256, 128]] # 9  P5/32 (stock)
+  - [-1, 1, RepNCSPELAN4, [256, 256, 128, 3]] # 10 + extra RepNCSPELAN4 on P5/32
+  - [-1, 1, TransformerFusion, [4, 2]] # 11 Transformer-based auxiliary module (heads, depth)
+  - [-1, 1, AConv, [256]] # 12 + extra AConv -> auxiliary P6/64 branch
+  - [-1, 1, RepNCSPELAN4, [256, 256, 128, 3]] # 13 + extra RepNCSPELAN4 on P6/64
+  - [-1, 1, SPPELAN, [256, 128]] # 14 + SPPELAN on P6/64 (auxiliary feature)
+
+head:
+  - [-1, 1, nn.Upsample, [None, 2, "nearest"]] # 15 P5 -> P4
+  - [[-1, 6], 1, ResizeConcat, [1]] # 16 256 + 192 = 448 (stock)
+  - [-1, 1, RepNCSPELAN4, [192, 192, 96, 3]] # 17 P4' (32x32)
+  - [-1, 1, nn.Upsample, [None, 2, "nearest"]] # 18 P4 -> P3
+  - [[-1, 4], 1, ResizeConcat, [1]] # 19 192 + 128 = 320 (stock)
+  - [-1, 1, RepNCSPELAN4, [128, 128, 64, 3]] # 20 P3' (64x64)
+  - [-1, 1, AConv, [96]] # 21 P3' -> P4
+  - [[-1, 17], 1, ResizeConcat, [1]] # 22 96 + 192 = 288 (stock)
+  - [-1, 1, RepNCSPELAN4, [192, 192, 96, 3]] # 23 P4'' (P4/16-medium)
+  - [-1, 1, AConv, [128]] # 24 P4'' -> P5
+  - [[-1, 11], 1, ResizeConcat, [1]] # 25 128 + 256 = 384 (stock)
+  - [-1, 1, RepNCSPELAN4, [256, 256, 128, 3]] # 26 P5'' (P5/32-large)
+  - [[20, 23, 26, 14], 1, MultiScaleContext, [128, 4, 1]] # 27 Eq.(4) 4-scale lambda fusion, 128 ch @ P4
+  - [-1, 1, nn.Upsample, [None, 2, "nearest"]] # 28 context -> P3
+  - [[20, -1], 1, ResizeConcat, [1]] # 29 P3' + context = 128 + 128 = 256
+  - [-1, 1, LevelRefine, [128]] # 30 Eq.(5) P3 out (64x64)
+  - [[23, 27], 1, ResizeConcat, [1]] # 31 P4'' + context = 192 + 128 = 320
+  - [-1, 1, LevelRefine, [192]] # 32 Eq.(5) P4 out (32x32)
+  - [27, 1, AConv, [192]] # 33 context -> P5 (128 -> 192 @16x16)
+  - [[26, 33], 1, ResizeConcat, [1]] # 34 P5'' + context = 256 + 192 = 448
+  - [-1, 1, LevelRefine, [256]] # 35 Eq.(5) P5 out (16x16)
+  - [[30, 32, 35], 1, Detect, [nc]] # 36 Detect(P3, P4, P5)

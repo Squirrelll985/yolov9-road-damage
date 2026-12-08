@@ -1,0 +1,43 @@
+# YOLOv9s-Arch: paper Fig. 3, "Enhanced backbone with RepNCSPELAN and AConv layers".
+#
+# The enhanced backbone keeps every tensor shape of stock YOLOv9s along the detection path
+# (448 / 320 / 288 / 384 concatenations), so the COCO-pretrained backbone *and* neck are
+# reused unchanged and the ablation isolates the architecture change.  What is added:
+#   * layer 10 : an extra RepNCSPELAN4 aggregation block at the P5/32 stage (main path)
+#   * layer 12 : an extra AConv layer -> auxiliary P6/64 branch
+#   * layer 13 : an extra RepNCSPELAN4 block refining the auxiliary P6/64 branch
+#   * layer 14 : SPPELAN on the auxiliary P6/64 branch
+# The auxiliary P6 branch is not consumed by the Detect head in this variant; in
+# YOLOv9s-Fusion it feeds the multi-scale context module (paper Sec. III-D-3).
+nc: 80
+
+backbone:
+  - [-1, 1, Conv, [32, 3, 2]] # 0  P1/2
+  - [-1, 1, Conv, [64, 3, 2]] # 1  P2/4
+  - [-1, 1, ELAN1, [64, 64, 32]] # 2
+  - [-1, 1, AConv, [128]] # 3  P3/8
+  - [-1, 1, RepNCSPELAN4, [128, 128, 64, 3]] # 4
+  - [-1, 1, AConv, [192]] # 5  P4/16
+  - [-1, 1, RepNCSPELAN4, [192, 192, 96, 3]] # 6
+  - [-1, 1, AConv, [256]] # 7  P5/32
+  - [-1, 1, RepNCSPELAN4, [256, 256, 128, 3]] # 8
+  - [-1, 1, SPPELAN, [256, 128]] # 9  P5/32 (stock)
+  - [-1, 1, RepNCSPELAN4, [256, 256, 128, 3]] # 10 + extra RepNCSPELAN4 on P5/32
+  - [-1, 1, AConv, [256]] # 11 + extra AConv -> auxiliary P6/64 branch
+  - [-1, 1, RepNCSPELAN4, [256, 256, 128, 3]] # 12 + extra RepNCSPELAN4 on P6/64
+  - [-1, 1, SPPELAN, [256, 128]] # 13 + SPPELAN on P6/64 (auxiliary feature)
+
+head:
+  - [-1, 1, nn.Upsample, [None, 2, "nearest"]] # 14 P5 -> P4
+  - [[-1, 6], 1, ResizeConcat, [1]] # 15 256 + 192 = 448 (stock)
+  - [-1, 1, RepNCSPELAN4, [192, 192, 96, 3]] # 16 P4' (32x32)
+  - [-1, 1, nn.Upsample, [None, 2, "nearest"]] # 17 P4 -> P3
+  - [[-1, 4], 1, ResizeConcat, [1]] # 18 192 + 128 = 320 (stock)
+  - [-1, 1, RepNCSPELAN4, [128, 128, 64, 3]] # 19 P3' (64x64)
+  - [-1, 1, AConv, [96]] # 20 P3' -> P4
+  - [[-1, 16], 1, ResizeConcat, [1]] # 21 96 + 192 = 288 (stock)
+  - [-1, 1, RepNCSPELAN4, [192, 192, 96, 3]] # 22 P4'' (P4/16-medium)
+  - [-1, 1, AConv, [128]] # 23 P4'' -> P5
+  - [[-1, 10], 1, ResizeConcat, [1]] # 24 128 + 256 = 384 (stock)
+  - [-1, 1, RepNCSPELAN4, [256, 256, 128, 3]] # 25 P5'' (P5/32-large)
+  - [[19, 22, 25], 1, Detect, [nc]] # 26 Detect(P3, P4, P5)

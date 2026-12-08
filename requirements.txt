@@ -1,0 +1,13 @@
+# Core (already available in the shared DSH python; install into the project venv if needed)
+ultralytics==8.3.40
+torch==2.9.1
+torchvision==0.24.1
+numpy>=2.0
+opencv-python-headless>=4.10
+matplotlib>=3.8
+python-docx>=1.1
+PyYAML>=6.0
+scipy>=1.11
+pandas>=2.0
+tqdm>=4.66
+huggingface_hub>=0.25
